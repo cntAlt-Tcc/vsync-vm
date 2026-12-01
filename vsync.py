@@ -290,12 +290,20 @@ def leader_cell(label, value, width):
     return f"{GRAY}{label}{RESET} {GRAY}{dots}{RESET} {WHITE}{value}{RESET}{pad}"
 
 
-def check_line(ok, label, detail="", width=56):
-    tag = f"{GREEN}[+]{RESET}" if ok else f"{RED}[!]{RESET}"
+def check_line(ok, label, detail="", width=None):
+    if ok is None:
+        tag = f"{YELLOW}[~]{RESET}"
+    elif ok:
+        tag = f"{GREEN}[+]{RESET}"
+    else:
+        tag = f"{RED}[!]{RESET}"
+    width = width or max(28, min(56, terminal_width() - 6))
     text = f"{tag} {WHITE}{label}{RESET}"
-    pad = " " * max(0, width - 4 - len(label))
+    room = max(6, width - 4 - len(label))
+    detail = fit(detail, room - 1) if detail else ""
+    pad = " " * max(1, width - 4 - len(label) - len(detail))
     tail = f"{GRAY}{detail}{RESET}" if detail else ""
-    return f"{text}{pad} {tail}"
+    return f"{text}{pad}{tail}"
 
 
 # ─── LICENCA ───────────────────────────────────────────────────────────────
@@ -443,15 +451,33 @@ def check_internet():
 
 
 def x11_apk_status():
-    """APK Termux:X11 e obrigatorio para ver o desktop, mas nao e instalavel via pkg."""
+    """APK Termux:X11 nao e instalavel via pkg; devolve None quando nao da para saber."""
     if DEMO:
         return True, "demo"
-    packages = sh(["pm", "list", "packages", "com.termux.x11"], timeout=15)
-    if not packages:
-        return True, "nao verificado"
-    if "com.termux.x11" in packages:
+
+    listing = (sh(["pm", "list", "packages"], timeout=25)
+               or sh(["pm", "list", "packages", "com.termux.x11"], timeout=25))
+    if "termux.x11" in listing:
         return True, "instalado"
-    return False, "instale o APK Termux:X11"
+    if "package:" in listing:
+        # a listagem funcionou e o app nao esta nela
+        return False, "instale o APK Termux:X11"
+
+    resolved = sh(["cmd", "package", "resolve-activity", "--brief", "com.termux.x11"],
+                  timeout=15)
+    if "termux.x11" in resolved:
+        return True, "instalado"
+    return None, "nao verificado"
+
+
+def required_free_bytes():
+    """Quanto de espaco faz falta de verdade, olhando o que ja esta instalado."""
+    missing = pkg_missing(REQUIRED_PKGS)
+    if not missing:
+        return 300 * 1024 ** 2
+    if len(missing) < len(REQUIRED_PKGS):
+        return 1024 ** 3
+    return MIN_FREE_BYTES
 
 
 def preflight():
@@ -461,8 +487,10 @@ def preflight():
     checks.append(("internet", ok, detail, True))
 
     free = shutil.disk_usage(HOME).free if not DEMO else 8 * 1024 ** 3
-    checks.append(("espaco livre", free >= MIN_FREE_BYTES,
-                   f"{free / 1024 ** 3:.1f} GB livres", True))
+    needed = required_free_bytes()
+    checks.append(("espaco livre", free >= needed,
+                   f"{free / 1024 ** 3:.1f} GB livres (min {needed / 1024 ** 3:.1f} GB)",
+                   True))
 
     pkg_ok = DEMO or shutil.which("pkg") is not None
     checks.append(("gerenciador pkg", pkg_ok,
@@ -483,7 +511,14 @@ def preflight():
         print(" " + check_line(ok, label, detail))
     print(rule())
     print()
-    return all(ok for _, ok, _, critical in checks if critical)
+
+    blocking = [label for label, ok, _detail, critical in checks
+                if critical and ok is False]
+    if not blocking:
+        return True
+    print(f" {YELLOW}[!]{RESET} {WHITE}falhou: {', '.join(blocking)}{RESET}")
+    answer = input(f" {RED}[C] continuar mesmo assim  |  ENTER para sair{RESET} ").strip().upper()
+    return answer == "C"
 
 
 def run_streaming(cmd, label, index, total, log_handle):
@@ -528,6 +563,8 @@ def run_streaming(cmd, label, index, total, log_handle):
 def run_installer():
     if not preflight():
         print(f" {RED}[!]{RESET} {WHITE}pre-requisitos nao atendidos{RESET}")
+        print(f" {GRAY}nada foi baixado; resolva os itens acima e rode de novo{RESET}")
+        print()
         input(f" {RED}ENTER para sair{RESET}")
         return False
 
@@ -1061,6 +1098,16 @@ def main():
 
     state = load_json(STATE_PATH, {})
     installed = state.get("installed") is True
+    if not installed and not DEMO and not args.reinstall:
+        # maquina ja tem tudo instalado, so faltava o registro local
+        if all(ok for _label, ok, _detail in verify_all()):
+            save_json(STATE_PATH, {
+                "installed": True,
+                "when": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "version": VERSION,
+                "packages": REQUIRED_PKGS,
+            })
+            installed = True
     if not installed or args.reinstall:
         clear()
         print()
