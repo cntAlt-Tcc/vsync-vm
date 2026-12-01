@@ -2,6 +2,22 @@
 
 Painel em Python que instala e controla um desktop Linux (XFCE) dentro do Termux.
 
+## Instalacao em uma linha
+
+Com o Termux aberto, cole isto e pronto — baixa o painel, instala o Python e abre:
+
+```bash
+pkg update -y && pkg install -y python && curl -fsSL https://raw.githubusercontent.com/cntAlt-Tcc/vsync-vm/main/vsync.py -o ~/vsync.py && python ~/vsync.py
+```
+
+Na primeira execucao o painel pede a key, baixa o desktop inteiro e confere pacote por pacote. Depois disso, para abrir de novo:
+
+```bash
+python ~/vsync.py
+```
+
+> O APK **Termux:X11** precisa estar instalado para o desktop aparecer na tela.
+
 ## O que faz
 
 - valida uma key de acesso antes de liberar o painel
